@@ -2,76 +2,97 @@
 
 A small ERP/CRM system for a wholesale/distribution company: customers, products, stock, and sales challans, built for internal Sales / Warehouse / Accounts / Admin teams.
 
+## Live Deployment
+
+| Layer    | URL |
+|----------|-----|
+| Frontend | https://erp-crm-portal-y3o3.vercel.app |
+| Backend API | https://erp-crm-portal-p8ab.onrender.com |
+| Health check | https://erp-crm-portal-p8ab.onrender.com/health |
+
+> Note: the backend is on Render's free tier, so it spins down when idle. The first request after a period of inactivity can take 30–60 seconds to wake up — please be patient on first load.
+
+### Test login credentials (seeded)
+
+| Role      | Email                 | Password        |
+|-----------|------------------------|------------------|
+| Admin     | admin@erp.test          | Password@123     |
+| Sales     | sales@erp.test          | Password@123     |
+| Warehouse | warehouse@erp.test      | Password@123     |
+| Accounts  | accounts@erp.test       | Password@123     |
+
 ## Tech Stack
 
-- **Backend**: Node.js, TypeScript, Express.js, PostgreSQL, Prisma ORM, JWT auth, Zod validation
+- **Backend**: Node.js, TypeScript, Express.js, PostgreSQL (`pg`, raw SQL — no ORM), JWT auth, Zod validation
 - **Frontend**: React, TypeScript, Vite, React Router, Axios
-- **Deployment target**: any free hosting (Render / Railway / Vercel / Neon / Supabase) — see [Deployment](#deployment)
+- **Deployment**: Vercel (frontend) + Render (backend) + Render/Neon/Supabase Postgres
 
 ## Project Structure
 
 ```
-erp-crm/
-├── backend/           # Express + TypeScript API
-│   ├── prisma/
-│   │   ├── schema.prisma   # DB schema (users, customers, products, stock, challans)
-│   │   └── seed.ts         # Creates one test login per role
+mini-erp-crm/
+├── backend/
+│   ├── sql/schema.sql        # full DB schema (users, customers, products, stock, challans)
+│   ├── src/
+│   │   ├── config/           # pg Pool setup
+│   │   ├── controllers/      # route handlers / business logic
+│   │   ├── middleware/       # auth (JWT), error handler
+│   │   ├── routes/           # Express routers
+│   │   ├── db/                # migrate.ts + seed.ts scripts
+│   │   ├── utils/             # AppError, asyncHandler, pagination
+│   │   ├── app.ts / index.ts
+│   └── Dockerfile
+├── frontend/
 │   └── src/
-│       ├── config/         # env loader, Prisma client singleton
-│       ├── controllers/    # route handlers / business logic
-│       ├── middleware/     # auth, validation, error handling
-│       ├── routes/         # Express routers
-│       ├── utils/          # JWT, password hashing, challan number generator, ApiError
-│       └── validators/     # Zod schemas
-├── frontend/          # React + TypeScript (Vite)
-│   └── src/
-│       ├── api/             # axios client + endpoint functions
-│       ├── context/         # AuthContext
-│       ├── pages/           # customers / products / challans / login / dashboard
-│       └── routes/          # ProtectedRoute
-└── postman_collection.json
+│       ├── api/               # axios client
+│       ├── context/           # AuthContext
+│       ├── components/        # Layout, ProtectedRoute, StatusBadge, PaginationBar
+│       ├── pages/              # login / dashboard / customers / products / challans
+│   └── Dockerfile / nginx.conf
+├── postman/Mini_ERP_CRM.postman_collection.json
+├── docker-compose.yml          # one-command local stack: postgres + backend + frontend
+└── README.md
 ```
 
 ## 1. Local Setup
 
 ### Prerequisites
 - Node.js 18+
-- A PostgreSQL database (local install, Docker, or a free cloud instance — see [Deployment](#deployment))
+- A PostgreSQL database (local install, Docker, or a free cloud instance)
 
-### Backend
+### Option A — Docker Compose (fastest)
 
+```bash
+docker compose up --build
+```
+
+This starts Postgres, runs migrations + seed, starts the API on `:4000`, and serves the frontend on `:5173`.
+
+### Option B — Manual
+
+**Backend**
 ```bash
 cd backend
 cp .env.example .env
-# edit .env and set DATABASE_URL to your Postgres connection string, and a JWT_SECRET
+# edit .env: set DATABASE_URL to your Postgres connection string, and a JWT_SECRET
 
 npm install
-npx prisma migrate dev --name init   # creates tables
-npm run prisma:seed                  # creates one login per role
-npm run dev                          # starts API on http://localhost:4000
+npm run migrate     # applies sql/schema.sql
+npm run seed         # creates one login per role + sample data
+npm run dev          # starts API on http://localhost:4000
 ```
 
 Health check: `GET http://localhost:4000/health`
 
-### Frontend
-
+**Frontend**
 ```bash
 cd frontend
 cp .env.example .env
-# VITE_API_URL defaults to http://localhost:4000/api
+# VITE_API_BASE_URL defaults to http://localhost:4000
 
 npm install
 npm run dev     # starts UI on http://localhost:5173
 ```
-
-### Test Login Credentials (created by the seed script)
-
-| Role      | Email                    | Password       |
-|-----------|---------------------------|----------------|
-| Admin     | admin@erp-crm.test        | Password123!   |
-| Sales     | sales@erp-crm.test        | Password123!   |
-| Warehouse | warehouse@erp-crm.test    | Password123!   |
-| Accounts  | accounts@erp-crm.test     | Password123!   |
 
 ## 2. Environment Variables
 
@@ -88,72 +109,73 @@ npm run dev     # starts UI on http://localhost:5173
 
 **Frontend** (`frontend/.env`):
 
-| Variable       | Description                  |
-|----------------|-------------------------------|
-| `VITE_API_URL` | Base URL of the backend API, e.g. `http://localhost:4000/api` |
+| Variable              | Description                  |
+|-----------------------|-------------------------------|
+| `VITE_API_BASE_URL`   | Base URL of the backend API, e.g. `http://localhost:4000` |
 
 Secrets are never committed — both `.env` files are git-ignored; only `.env.example` is checked in.
 
 ## 3. API Overview
 
-All endpoints are prefixed with `/api` and (except `/auth/login`) require `Authorization: Bearer <token>`.
+All endpoints (except `/auth/login`) require `Authorization: Bearer <token>`.
 
 | Module    | Endpoints |
 |-----------|-----------|
 | Auth      | `POST /auth/login`, `GET /auth/me` |
-| Customers | `GET /customers`, `POST /customers`, `GET /customers/:id`, `PATCH /customers/:id`, `POST /customers/:id/follow-up-notes` |
-| Products  | `GET /products`, `POST /products`, `GET /products/:id`, `PATCH /products/:id`, `POST /products/:id/stock-movements` |
-| Challans  | `GET /challans`, `POST /challans`, `GET /challans/:id`, `PATCH /challans/:id`, `POST /challans/:id/confirm`, `POST /challans/:id/cancel` |
+| Customers | `GET /customers`, `POST /customers`, `GET /customers/:id`, `PUT /customers/:id`, `POST /customers/:id/followups` |
+| Products  | `GET /products`, `POST /products`, `GET /products/:id`, `PUT /products/:id`, `POST /products/:id/stock-movements`, `GET /products/:id/stock-movements` |
+| Challans  | `GET /challans`, `POST /challans`, `GET /challans/:id`, `PUT /challans/:id`, `POST /challans/:id/confirm`, `POST /challans/:id/cancel` |
 
-List endpoints support `page`, `limit`, `search`, and relevant filters (`status`, `customerType`, `category`, `lowStockOnly`).
+List endpoints support `page`, `pageSize`, `search`, and relevant filters (`status`, `customer_type`, `lowStock`).
 
-A ready-to-import **Postman collection** is at `postman_collection.json` (root of repo). It auto-captures the JWT and created IDs into collection variables as you run requests top to bottom.
+A ready-to-import **Postman collection** is at `postman/Mini_ERP_CRM.postman_collection.json`. It auto-captures the JWT and the created challan ID into collection variables as you run requests top to bottom.
 
 ## 4. Architecture & Key Business Logic
 
-- **Auth**: JWT-based; role is embedded in the token payload. `authenticate` middleware verifies the token; `authorize(...roles)` middleware gates specific routes by role (e.g. only Admin/Warehouse can record stock movements).
-- **Sales Challan → Stock deduction**: Confirming a challan and deducting stock happen inside a single Prisma `$transaction`. If any line item would push a product's stock negative, the entire transaction throws and rolls back — so a challan is never partially confirmed.
-- **Product snapshots**: Each `ChallanItem` stores its own `productName`, `productSku`, and `unitPrice` at the moment the challan was created, independent of the live `Product` row. This keeps historical challans accurate even if a product is later renamed or repriced.
-- **Stock movement log**: Every stock change (manual IN/OUT, challan confirm, challan cancel-restore) writes a `StockMovement` row with quantity, type, reason, and who performed it — giving a full audit trail per product.
-- **Cancel semantics**: Cancelling a Draft challan has no stock impact (nothing was deducted yet). Cancelling a Confirmed challan restores the exact quantities it had deducted.
+- **Auth**: JWT-based; role is embedded in the token payload. `authenticate` middleware verifies the token; `authorize(...roles)` middleware gates specific routes by role (e.g. only Admin/Warehouse can confirm challans and record stock movements; Admin/Sales manage customers and challans).
+- **Sales Challan → Stock deduction**: Confirming a challan and deducting stock happen inside a single Postgres transaction with `SELECT ... FOR UPDATE` row locks on every affected product. If any line item would push a product's stock negative, the entire transaction throws and rolls back with a clear "insufficient stock" error listing every shortfall — so a challan is never partially confirmed.
+- **Product snapshots**: Each `challan_item` stores its own `product_name_snap`, `product_sku_snap`, and `unit_price_snap` at the moment the challan was created, independent of the live `products` row. This keeps historical challans accurate even if a product is later renamed or repriced.
+- **Stock movement log**: Every stock change (manual IN/OUT, or a challan confirm) writes a `stock_movements` row with quantity, type, reason, reference, and who performed it — giving a full audit trail per product.
+- **Challan numbers**: auto-generated as `CH-YYYYMMDD-####`, sequential per day.
+- **Cancel semantics**: Only `Draft` challans can be cancelled (no stock was ever touched at that point). A `Confirmed` challan cannot be cancelled directly, since stock has already left; a manual stock-IN adjustment is used for returns instead.
 
 ## 5. Deployment
 
-AWS deployment is treated as a bonus per the assignment; this project defaults to **free-tier hosting**, which needs no cost:
+This project is deployed on free-tier hosting:
 
-| Layer     | Suggested provider |
+| Layer     | Provider used |
 |-----------|---------------------|
-| Database  | [Neon](https://neon.tech) or [Supabase](https://supabase.com) (free Postgres) |
-| Backend   | [Render](https://render.com) (Web Service, Node) |
-| Frontend  | [Vercel](https://vercel.com) or [Netlify](https://netlify.com) |
+| Database  | Render PostgreSQL (free tier) |
+| Backend   | Render (Web Service, Node) |
+| Frontend  | Vercel |
 
-### Backend (Render, example)
+### Backend (Render)
 1. Push this repo to GitHub.
-2. Render → New → Web Service → point at `backend/`.
-3. Build command: `npm install && npx prisma generate && npm run build`
-4. Start command: `npm run prisma:deploy && npm start`
-5. Add the environment variables from the table above (`DATABASE_URL` from Neon/Supabase, a strong `JWT_SECRET`, `CORS_ORIGIN` set to your deployed frontend URL).
+2. Render → New → Web Service → point at the `backend/` directory.
+3. Build command: `npm install && npm run build`
+4. Start command: `npm run migrate && npm run seed && npm start`
+5. Environment variables: `DATABASE_URL` (from the Render Postgres instance), a strong `JWT_SECRET`, `JWT_EXPIRES_IN=8h`, `CORS_ORIGIN` set to the deployed frontend URL (`https://erp-crm-portal-y3o3.vercel.app`).
 
-### Frontend (Vercel, example)
+### Frontend (Vercel)
 1. Import the repo, set root directory to `frontend/`.
 2. Framework preset: Vite.
-3. Environment variable: `VITE_API_URL=https://<your-backend>.onrender.com/api`.
+3. Environment variable: `VITE_API_BASE_URL=https://erp-crm-portal-p8ab.onrender.com`.
 
-### Local-only submission (if not deployed)
-If deployment is skipped, provide: a working local setup (this README), a screen recording of the full flow (login → create customer → create product → create & confirm a challan → see stock reduce), the Postman collection, and this README.
+### Local Docker alternative
+`docker-compose.yml` in the repo root spins up Postgres + backend + frontend together with a single `docker compose up --build`, useful for local demos or as a deployment template for any Docker-based host.
 
 ## 6. Assumptions
 
-- One password (`Password123!`) is used for all seeded demo accounts — for grading convenience only; a real deployment should force a password reset.
-- "Low stock alert" is a UI/query flag (`currentStock <= minStockAlert`), not an automated notification/email system.
-- Customer `email` is optional per the spec; `mobile` and `name` are the minimum required fields.
-- All authenticated roles can **view** customers/products/challans; only specific roles can **create/edit** (Sales for CRM & Challans, Warehouse for Inventory, Admin for everything). Accounts role currently has read access across modules (no write actions were specified for it in the case study).
-- Challan `PATCH` (editing items) is only allowed while status is `DRAFT`, to keep Confirmed challans as an immutable record once stock has moved.
+- One password (`Password@123`) is used for all seeded demo accounts — for grading convenience only; a real deployment should force a password reset.
+- "Low stock alert" is a query flag (`current_stock <= min_stock_alert`), not an automated notification/email system.
+- Customer `email` is optional per the spec; `mobile`, `name`, and `customer_type` are the minimum required fields.
+- All authenticated roles can **view** customers/products/challans; only specific roles can **create/edit**: Admin/Sales manage customers and challans, Admin/Warehouse manage product master data, stock adjustments, and challan confirmation. Accounts currently has read-only access across modules (no write actions were specified for it in the case study).
+- Challan editing (`PUT /challans/:id`) is only allowed while status is `Draft`, to keep Confirmed challans as an immutable record once stock has moved.
 
 ## 7. Known Limitations / Not Implemented
 
 - No PDF export of invoices/challans (listed as a bonus item).
 - No AWS S3 product image upload (listed as a bonus item).
-- No Docker / GitHub Actions CI setup included by default (bonus item — ask if you'd like this added).
+- No GitHub Actions CI pipeline included (Docker setup is included; CI/CD wiring is not).
 - No automated test suite (unit/integration tests) was included given the assignment's time constraints; manual verification is via the Postman collection.
-- Pagination/search on the low-stock filter is done in-memory after fetching matching rows (documented in code comments) rather than as a single SQL query, since Prisma's query builder doesn't support a field-to-field (`currentStock <= minStockAlert`) comparison without raw SQL — fine at this data scale, but would move to a raw query or a computed column at larger scale.
+- Editing a Draft challan's line items is supported by the API (`PUT /challans/:id`) but does not yet have a dedicated frontend screen — only creation, viewing, confirming, and cancelling are wired up in the UI.
